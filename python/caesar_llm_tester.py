@@ -5,7 +5,8 @@ import json
 import os
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
-
+from dotenv import load_dotenv
+load_dotenv()
 OPENAI_KEY = os.getenv('OPENAI_KEY')
 xAI_KEY = os.getenv('xAI_KEY')
 TEST_CASES = [
@@ -181,13 +182,13 @@ def test_implementation(code, test_cases, sample_files):
     return results
 
 def save_output(timestamp, run_num, name, response, code, test_results, response_time):
-    os.makedirs('python/outputs', exist_ok=True)
+    os.makedirs('../outputs', exist_ok=True)
     suffix = f"{timestamp}_run{run_num}"
     if response:
-        with open(f'python/outputs/{name}_response_{suffix}.txt', 'w') as f:
+        with open(f'../outputs/{name}_response_{suffix}.txt', 'w') as f:
             f.write(response)
     if code:
-        with open(f'python/outputs/{name}_code_{suffix}.py', 'w') as f:
+        with open(f'../outputs/{name}_code_{suffix}.py', 'w') as f:
             f.write(code)
     data = {
         'timestamp': timestamp,
@@ -195,7 +196,7 @@ def save_output(timestamp, run_num, name, response, code, test_results, response
         'response_time': response_time,
         'test_results': test_results if isinstance(test_results, list) else str(test_results)
     }
-    with open(f'python/outputs/{name}_summary_{suffix}.json', 'w') as f:
+    with open(f'../outputs/{name}_summary_{suffix}.json', 'w') as f:
         json.dump(data, f, indent=2)
 
 def main(num_runs=1):
@@ -247,5 +248,8 @@ def main(num_runs=1):
             print(f"{model_name}: No successful runs")
 
 if __name__ == "__main__":
-    num_runs = int(sys.argv[1]) if len(sys.argv) > 1 else 1
-    main(num_runs)
+    import argparse
+    parser = argparse.ArgumentParser(description='Test Caesar cipher implementations from different LLMs')
+    parser.add_argument('--runs', type=int, default=1, help='Number of test runs to perform')
+    args = parser.parse_args()
+    main(args.runs)
