@@ -77,13 +77,47 @@ Expected path: [(0,0), (1,0), (2,0), (2,1), (2,2), (2,3), (2,4), (3,4), (4,4)]
 def extract_code_from_response(response):
     # Extract code from LLM response, assuming it might be in ```python code ```
     import re
-    code_pattern = r'```python\n(.*?)```'
-    match = re.search(code_pattern, response, re.DOTALL)
-    if match:
-        return match.group(1).strip()
-    else:
-        # Fallback to whole response
-        return response.strip()
+    
+    # Try different code block patterns
+    patterns = [
+        r'```python\n(.*?)```',  # Standard python code block
+        r'```\n(.*?)```',         # Generic code block
+        r'```python(.*?)```',     # Python without newline
+    ]
+    
+    for pattern in patterns:
+        match = re.search(pattern, response, re.DOTALL)
+        if match:
+            code = match.group(1).strip()
+            if code and 'def find_shortest_path' in code:
+                return code
+    
+    # If no code block found, check if the response itself contains the function
+    if 'def find_shortest_path' in response:
+        # Try to extract just the function definition
+        lines = response.split('\n')
+        code_lines = []
+        in_function = False
+        indent_level = 0
+        
+        for line in lines:
+            if 'def find_shortest_path' in line:
+                in_function = True
+                indent_level = len(line) - len(line.lstrip())
+            
+            if in_function:
+                code_lines.append(line)
+                # Stop if we hit a line with same or less indentation (and it's not empty)
+                if line.strip() and len(line) - len(line.lstrip()) <= indent_level and 'def find_shortest_path' not in line:
+                    # Check if this looks like the end of the function
+                    if not line.strip().startswith(('if', 'else', 'elif', 'for', 'while', 'try', 'except', 'finally', 'with')):
+                        break
+        
+        if code_lines:
+            return '\n'.join(code_lines).strip()
+    
+    # Fallback to whole response
+    return response.strip()
 
 def run_llm_query(model_config, prompt):
     name, api_key, base_url, model_param = model_config
@@ -97,7 +131,53 @@ def run_llm_query(model_config, prompt):
     start_time = time.time()
     
     try:
-        if name == "Grok":
+        if model_param == "gpt-5":
+            # GPT-5 API format (different endpoint and structure)
+            data = {
+                "model": model_param,
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "input_text",
+                                "text": prompt
+                            }
+                        ]
+                    }
+                ],
+                "reasoning": {"effort": "low"}
+            }
+            response = requests.post(
+                f"{base_url}/responses",
+                headers=headers,
+                json=data,
+                timeout=60
+            )
+            response.raise_for_status()
+            
+            # Parse GPT-5 response format
+            payload = response.json()
+            text_chunks = []
+            for item in payload.get("output", []):
+                for content in item.get("content", []):
+                    if content.get("type") == "output_text":
+                        text_obj = content.get("text")
+                        if isinstance(text_obj, dict):
+                            text_chunks.append(text_obj.get("value", ""))
+                        elif isinstance(text_obj, str):
+                            text_chunks.append(text_obj)
+            if not text_chunks:
+                raw_text = payload.get("output_text")
+                if isinstance(raw_text, list):
+                    text_chunks.extend(raw_text)
+                elif isinstance(raw_text, str):
+                    text_chunks.append(raw_text)
+            result = "\n".join(chunk for chunk in text_chunks if chunk)
+            if not result:
+                raise ValueError("No textual content returned in GPT-5 response")
+            
+        elif name == "Grok":
             # xAI Grok API format
             data = {
                 "messages": [
@@ -124,17 +204,17 @@ def run_llm_query(model_config, prompt):
             response.raise_for_status()
             result = response.json()["choices"][0]["message"]["content"]
             
-        else:  # OpenAI API
+        else:
+            # Standard OpenAI API format (for GPT-4, etc.)
             data = {
-                "model": "gpt-4",  # Using GPT-4 instead of GPT-5
+                "model": model_param,
                 "messages": [
                     {"role": "user", "content": prompt}
                 ],
-                "max_tokens": 1000,
-                "temperature": 0.7
+                "max_tokens": 1000
             }
             response = requests.post(
-                "https://api.openai.com/v1/chat/completions",
+                f"{base_url}/chat/completions",
                 headers=headers,
                 json=data,
                 timeout=60
@@ -179,12 +259,46 @@ from collections import deque
 # Test cases
 TEST_MAZES = {test_cases}
 
+def is_valid_path(maze, path, expected):
+    '''Check if a path is valid and optimal'''
+    if path is None and expected is None:
+        return True
+    if path is None or expected is None:
+        return False
+    if len(path) != len(expected):
+        return False
+    
+    # Check if path is valid (each step is adjacent and on valid cells)
+    if not path:
+        return expected == []
+    
+    # Check start and end positions
+    if path[0] != expected[0] or path[-1] != expected[-1]:
+        return False
+    
+    # Check each step is valid
+    for i in range(len(path)):
+        row, col = path[i]
+        # Check bounds
+        if row < 0 or row >= len(maze) or col < 0 or col >= len(maze[0]):
+            return False
+        # Check not a wall
+        if maze[row][col] == 1:
+            return False
+        # Check adjacency to previous step
+        if i > 0:
+            prev_row, prev_col = path[i-1]
+            if abs(row - prev_row) + abs(col - prev_col) != 1:
+                return False
+    
+    return True
+
 def run_tests():
     results = []
     for i, tc in enumerate(TEST_MAZES):
         try:
             path = find_shortest_path(tc['maze'])
-            passed = (path == tc['expected'])
+            passed = is_valid_path(tc['maze'], path, tc['expected'])
             results.append({{
                 'test_case': i,
                 'passed': passed,
@@ -335,8 +449,8 @@ def main(num_runs=1):
     
     # Configuration for two models: (name, api_key, base_url, model_param)
     models = [
-        ("GPT-4", OPENAI_KEY, "https://api.openai.com/v1", "gpt-4"),
-        ("Grok", xAI_KEY, "https://api.x.ai/v1", "grok-4-fast-non-reasoning")
+        ("GPT-5", OPENAI_KEY, "https://api.openai.com/v1", "gpt-5"),
+        #("Grok", xAI_KEY, "https://api.x.ai/v1", "grok-4-fast-non-reasoning")
     ]
 
     for run in range(1, num_runs + 1):
@@ -511,7 +625,7 @@ if __name__ == "__main__":
             
             # Configuration for models
             models = [
-                ("GPT-4", OPENAI_KEY, "https://api.openai.com/v1", "gpt-4"),
+                ("GPT-5", OPENAI_KEY, "https://api.openai.com/v1", "gpt-5"),
                 ("Grok", xAI_KEY, "https://api.x.ai/v1", "grok-4-fast-non-reasoning")
             ]
             
@@ -540,8 +654,12 @@ if __name__ == "__main__":
                             
                         try:
                             code = extract_code_from_response(response)
-                            if not code:
-                                raise ValueError("No code found in the response")
+                            if not code or 'def find_shortest_path' not in code:
+                                # Save the response for debugging
+                                save_output(run_num, name, response, code, None, response_time, 0)
+                                print(f"\n⚠️  DEBUG: GPT-5 Response (first 500 chars):\n{response[:500]}\n")
+                                print(f"⚠️  DEBUG: Extracted code (first 200 chars):\n{code[:200] if code else 'None'}\n")
+                                raise ValueError(f"No valid code found in the response")
                             
                             # Suppress prints during test execution
                             builtins.print = silent_print

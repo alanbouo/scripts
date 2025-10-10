@@ -512,9 +512,9 @@ def main(num_runs: int = 1):
     """
     # Configuration for models: (name, api_key, base_url, model_param)
     models = [
-        ("GPT-5", OPENAI_KEY, "https://api.openai.com/v1", "gpt-5"),
-        ("Grok", xAI_KEY, "https://api.x.ai/v1", "grok-4-fast-non-reasoning")
-    ]
+        
+        ("Grok", xAI_KEY, "https://api.x.ai/v1", "grok-4-fast-reasoning"),
+        ("GPT-5", OPENAI_KEY, "https://api.openai.com/v1", "gpt-5")    ]
     
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     
